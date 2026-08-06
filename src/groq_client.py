@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import random
 import re
+import threading
 
 from tenacity import (
     retry,
@@ -40,24 +41,44 @@ def strip_reasoning(text: str | None) -> str:
     return _THINK_RE.sub("", text).strip()
 
 
+def _usage_dict(usage) -> dict | None:
+    """Normalize an API usage object to a plain dict. ``completion_tokens``
+    already includes hidden reasoning tokens for reasoning models; we also pull
+    ``reasoning_tokens`` out separately when the API reports them."""
+    if usage is None:
+        return None
+    d = {
+        "prompt_tokens": getattr(usage, "prompt_tokens", None),
+        "completion_tokens": getattr(usage, "completion_tokens", None),
+        "total_tokens": getattr(usage, "total_tokens", None),
+    }
+    details = getattr(usage, "completion_tokens_details", None)
+    if details is not None:
+        d["reasoning_tokens"] = getattr(details, "reasoning_tokens", None)
+    return d
+
+
 # --------------------------------------------------------------------------- #
 # Real Groq client
 # --------------------------------------------------------------------------- #
 class GroqLLM:
-    def __init__(self, api_key: str | None = None, base_url: str | None = None):
+    def __init__(self, api_keys: list[str] | None = None, base_url: str | None = None):
         import groq  # imported lazily so mock-only usage needs no live key
 
         self._groq = groq
-        key = api_key or config.GROQ_API_KEY
-        if not key:
+        keys = api_keys if api_keys is not None else config.GROQ_API_KEYS
+        if not keys:
             raise RuntimeError(
-                "GROQ_API_KEY is not set. Add it to .env (see .env.example) or "
-                "pass --mock for an offline dry run."
+                "No Groq key found. Set GROQ_API_KEY or GROQ_API_KEYS in .env "
+                "(see .env.example), or pass --mock for an offline dry run."
             )
-        kwargs = {"api_key": key}
-        if base_url or config.GROQ_BASE_URL:
-            kwargs["base_url"] = base_url or config.GROQ_BASE_URL
-        self.client = groq.Groq(**kwargs)
+        base = base_url or config.GROQ_BASE_URL
+        common = {"base_url": base} if base else {}
+        # One client per key; requests round-robin across them and fail over to
+        # the next key on a rate limit / transient error.
+        self.clients = [groq.Groq(api_key=k, **common) for k in keys]
+        self._idx = 0
+        self._lock = threading.Lock()
 
         retryable = (
             groq.RateLimitError,
@@ -68,12 +89,24 @@ class GroqLLM:
         self._create = retry(
             retry=retry_if_exception_type(retryable),
             wait=wait_exponential(multiplier=1, min=2, max=60),
-            stop=stop_after_attempt(6),
+            stop=stop_after_attempt(max(6, 2 * len(self.clients))),
             reraise=True,
         )(self._create_raw)
 
+    @property
+    def num_keys(self) -> int:
+        return len(self.clients)
+
+    def _next_client(self):
+        with self._lock:
+            client = self.clients[self._idx % len(self.clients)]
+            self._idx += 1
+        return client
+
     def _create_raw(self, **kwargs):
-        return self.client.chat.completions.create(**kwargs)
+        # Picking the next client per (re)attempt means a retry after a 429
+        # lands on a different key.
+        return self._next_client().chat.completions.create(**kwargs)
 
     def generate(
         self,
@@ -82,7 +115,7 @@ class GroqLLM:
         temperature: float = config.TEMPERATURE,
         max_tokens: int | None = None,
         oracle: dict | None = None,  # ignored by the real client
-    ) -> str:
+    ) -> tuple[str, dict | None]:
         kwargs = {
             "model": model.id,
             "messages": messages,
@@ -94,12 +127,13 @@ class GroqLLM:
             if model.reasoning_effort:
                 kwargs["reasoning_effort"] = model.reasoning_effort
         resp = self._create(**kwargs)
-        return strip_reasoning(resp.choices[0].message.content)
+        text = strip_reasoning(resp.choices[0].message.content)
+        return text, _usage_dict(getattr(resp, "usage", None))
 
     def verify(self, models: list[ModelSpec]) -> list[ModelSpec]:
         """Return only the models the live /models endpoint currently serves."""
         try:
-            available = {m.id for m in self.client.models.list().data}
+            available = {m.id for m in self.clients[0].models.list().data}
         except Exception as e:  # pragma: no cover - network dependent
             print(f"[warn] could not list models ({e}); using configured set as-is")
             return models
@@ -140,8 +174,10 @@ class MockLLM:
         temperature: float = config.TEMPERATURE,
         max_tokens: int | None = None,
         oracle: dict | None = None,
-    ) -> str:
-        oracle = oracle or {}
+    ) -> tuple[str, dict | None]:
+        return self._synthesize(model, oracle or {}), None
+
+    def _synthesize(self, model: ModelSpec, oracle: dict) -> str:
         task = oracle.get("task", "refine")
         skill = _MODEL_SKILL.get(model.id, 0.75)
         rng = random.Random(

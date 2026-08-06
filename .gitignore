@@ -11,6 +11,10 @@ __pycache__/
 # Third-party RGB data (downloaded via scripts/download_data.py; not redistributed here)
 data/*.json
 
+# Raw generation caches: large, regenerable, contain third-party doc text.
+# Produced at runtime for traceability; not committed.
+outputs/generations/
+
 # Mock / dry-run artifacts (not real results)
 outputs/**/*MOCK*
 outputs/**/*mock*

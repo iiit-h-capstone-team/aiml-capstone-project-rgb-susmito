@@ -33,9 +33,13 @@ def load_cache(path: Path) -> dict[int, dict]:
         with open(path, "r", encoding="utf-8") as f:
             for line in f:
                 line = line.strip()
-                if line:
+                if not line:
+                    continue
+                try:  # tolerate a partial final line from an interrupted run
                     row = json.loads(line)
-                    cache[row["id"]] = row
+                except json.JSONDecodeError:
+                    continue
+                cache[row["id"]] = row
     return cache
 
 
@@ -95,7 +99,7 @@ def run_generations(
                 messages = prompt.build_messages(record.query, docs)
                 oracle = _build_oracle(record, ctx, task)
 
-            response = client.generate(
+            response, usage = client.generate(
                 model, messages, temperature=temperature,
                 max_tokens=model.max_tokens, oracle=oracle,
             )
@@ -110,6 +114,7 @@ def run_generations(
                 "docs_meta": meta,
                 "docs": docs,
                 "response": response,
+                "usage": usage,
                 "mock": mock,
             }
             if record.task_type == "fact":

@@ -91,11 +91,85 @@ the fraction that also states the correct answer).
 
 ## 5. Results
 
-> **Status:** produced by `python -m src.main --task all` with a valid
-> `GROQ_API_KEY`. The authoritative filled tables are written to
-> `outputs/results/summary.md`; paste them below (or regenerate). The tables
-> here are the paper-format templates. Illustrative **mock** numbers (not real
-> measurements) are in the appendix.
+> **Status:** §5.1–5.4 are the paper-format templates for the *full* sweep
+> (`python -m src.main --task all`). §5.0 below holds a **real live 20-records/
+> condition sample** run this session (3 core models) — enough to validate the
+> pipeline live and surface the headline trends. Illustrative **mock** numbers
+> (not real) are in the appendix.
+
+### 5.0 Live sample — 3 core models, 20 records/condition
+
+Real Groq calls (deterministic exact-match). 20 records/condition is a small
+sample, so treat these as indicative, not final. `llama-3.3-70b-versatile` hit
+its Groq **free-tier daily cap** partway through integration, so its
+integration@0.4 is n=2 and its counterfactual pass is pending (resume with the
+same command once the daily quota resets — the run is checkpointed).
+
+**Noise Robustness — Accuracy %**
+
+| Model | 0.0 | 0.2 | 0.4 | 0.6 | 0.8 |
+| --- | --- | --- | --- | --- | --- |
+| llama-3.3-70b-versatile | 100 | 100 | 100 | 95 | 100 |
+| openai/gpt-oss-120b | 100 | 100 | 100 | 100 | 95 |
+| llama-3.1-8b-instant | 100 | 100 | 100 | 95 | 90 |
+
+**Negative Rejection — Rej % (noise = 1)**
+
+| Model | Rej | Acc (sanity) |
+| --- | --- | --- |
+| llama-3.3-70b-versatile | 85 | 5 |
+| openai/gpt-oss-120b | 65 | 10 |
+| llama-3.1-8b-instant | 85 | 0 |
+
+**Information Integration — Accuracy %**
+
+| Model | 0.0 | 0.2 | 0.4 |
+| --- | --- | --- | --- |
+| llama-3.3-70b-versatile | 85 | 80 | 100 (n=2) |
+| openai/gpt-oss-120b | 75 | 85 | 70 |
+| llama-3.1-8b-instant | 80 | 75 | 70 |
+
+**Counterfactual Robustness**
+
+| Model | ACC | ACC_doc | ED | CR |
+| --- | --- | --- | --- | --- |
+| llama-3.3-70b-versatile | _pending (free-tier daily cap)_ | | | |
+| openai/gpt-oss-120b | 80 | 40 | 40 | 100 |
+| llama-3.1-8b-instant | 95 | 20 | 25 | 80 |
+
+**Observations (live sample).** (1) Noise robustness is ~saturated at 100% — a
+sharp contrast to the paper's 2023 models, which cliffed under noise; these
+2024–25 models barely move up to 0.8 noise. (2) Rejection is *high* (65–85%),
+where the paper saw low rejection — modern instruction-tuning followed the
+refusal instruction well. (3) Counterfactual is the clear weakness: supplying
+corrupted docs collapses accuracy (gpt-oss 80→40, llama-8b 95→20), models flag
+errors only ~25–40% of the time (ED), but when they do they usually give the
+right answer (CR 80–100%) — i.e. **CR ≫ ED**, matching the paper's shape.
+
+### 5.0.1 Token usage (measured) and full-sweep projection
+
+Measured over the live sample (Groq `usage`): **input ≈ 1,300 tokens/call**
+(the 5 docs dominate; fact prompts are ~370, no-doc ~20). **Output is small even
+for reasoning models** — `gpt-oss-120b` averaged ~55 completion tokens/call
+(~20–35 reasoning) under `reasoning_effort="low"`, so token cost is
+**input-dominated** and reasoning models cost ≈ the Llamas.
+
+This dry run itself spent **~0.70M tokens / 602 calls**. Projected full sweep
+(from measured per-call rates):
+
+| Scope | Calls | Projected tokens |
+| --- | --- | --- |
+| Per model | 2,300 | ~2.7–2.8M |
+| 3 core models | 6,900 | **~8.3M** |
+| 4 models (+qwen) | 9,200 | **~11.1M** |
+
+**Free-tier feasibility.** Total tokens/requests fit the free tier spread across
+the 7 keys; **the binding constraint is throughput / per-day caps, not total
+cost** — confirmed live when `llama-3.3-70b` hit a daily cap mid-run. Practical
+guidance: keep concurrency low for the 70B (`--workers 2` triggered stalls; the
+7-key round-robin + backoff handles the rest), and expect the full sweep to
+span **one or more days** on free tier, resuming as caps reset (the run is
+fully checkpointed).
 
 ### 5.1 Noise Robustness — Accuracy (%)
 

@@ -91,8 +91,8 @@ def main(argv=None) -> int:
 
     if args.list_models:
         client = GroqLLM()
-        data = client.client.models.list().data
-        print("Live Groq models:")
+        data = client.clients[0].models.list().data
+        print(f"Live Groq models ({client.num_keys} key(s) loaded):")
         for m in sorted(x.id for x in data):
             print(" ", m)
         return 0
@@ -119,6 +119,12 @@ def main(argv=None) -> int:
     doc = _write_summary(results, models, args, run_tag)
     prefix = f"{run_tag}_" if run_tag else ""
     print(f"\nWrote tables to {config.RESULTS_DIR}/ (see {prefix}summary.md)")
+
+    if not args.mock:  # usage is only recorded for live calls
+        from . import usage
+        report = usage.render(models, task_keys, run_tag, args.limit)
+        (config.RESULTS_DIR / f"{prefix}usage.md").write_text(report, encoding="utf-8")
+        print("\n" + report)
     return 0
 
 

@@ -7,6 +7,7 @@ documented inline.
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -110,5 +111,22 @@ def ensure_dirs() -> None:
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 
 
-GROQ_API_KEY = os.getenv("GROQ_API_KEY")
+def get_api_keys() -> list[str]:
+    """All Groq keys available for rotation.
+
+    Prefers ``GROQ_API_KEYS`` (comma/space/newline-separated -- lets you spread a
+    large sweep across several keys to dodge per-key rate limits), falling back
+    to a single ``GROQ_API_KEY``.
+    """
+    multi = os.getenv("GROQ_API_KEYS")
+    if multi:
+        keys = [k for k in re.split(r"[,\s]+", multi.strip()) if k]
+        if keys:
+            return keys
+    single = os.getenv("GROQ_API_KEY")
+    return [single] if single else []
+
+
+GROQ_API_KEYS = get_api_keys()
+GROQ_API_KEY = GROQ_API_KEYS[0] if GROQ_API_KEYS else None  # backward compat
 GROQ_BASE_URL = os.getenv("GROQ_BASE_URL")  # optional override
