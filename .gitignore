@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+*.egg-info/
+
+# Secrets
+.env
+
+# Third-party RGB data (downloaded via scripts/download_data.py; not redistributed here)
+data/*.json
+
+# Mock / dry-run artifacts (not real results)
+outputs/**/*MOCK*
+outputs/**/*mock*
+
+# OS
+.DS_Store

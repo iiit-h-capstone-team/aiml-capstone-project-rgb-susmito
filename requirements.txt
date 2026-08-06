@@ -1,0 +1,10 @@
+# Pinned for reproducibility (verified working on CPython 3.12).
+groq==1.6.0
+python-dotenv==1.2.2
+pandas==3.0.5
+numpy==2.5.1
+tqdm==4.70.0
+tenacity==9.1.4
+
+# Dev / testing
+pytest==9.1.1
